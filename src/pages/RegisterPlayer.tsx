@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { rpc } from '../lib/supabase';
 import { uploadPhoto } from '../lib/photo';
 import { useT } from '../lib/i18n';
-import { BOWLING_STYLES, ROLES, type Role } from '../lib/types';
-import { Field, PhotoPicker, RegisterShell } from './RegisterForm';
+import { ROLES, type Role } from '../lib/types';
+import { toMarathi } from '../lib/translit';
+import { Field, MarathiPreview, PhotoPicker, RegisterShell } from './RegisterForm';
 
-const empty = { name: '', name_mr: '', phone: '', role: '' as Role | '', batting_style: 'right', bowling_style: 'none', area: '' };
+const empty = { name: '', phone: '', role: '' as Role | '', batting_style: 'right', area: '' };
 
 export default function RegisterPlayer() {
   const { t } = useT();
@@ -21,22 +22,22 @@ export default function RegisterPlayer() {
         setF(empty);
         setPhoto(null);
       }}
+      rules={() => [1, 2, 3, 4, 5, 6].map((n) => t(`rules.player.${n}` as 'rules.player.1'))}
       onSubmit={async () => {
-        const photo_url = photo ? await uploadPhoto(photo, 'players') : null;
-        await rpc('register_player', { p: { ...f, photo_url } });
+        if (!photo) throw new Error('PHOTO_REQUIRED');
+        const [photo_url, name_mr] = await Promise.all([photo ? uploadPhoto(photo, 'players') : null, toMarathi(f.name)]);
+        await rpc('register_player', { p: { ...f, name_mr, photo_url, agreed: true } });
       }}
     >
       <Field label={t('reg.name')}>
         <input required maxLength={80} value={f.name} onChange={set('name')} autoComplete="name" />
-      </Field>
-      <Field label={t('reg.nameMr')}>
-        <input required maxLength={80} value={f.name_mr} onChange={set('name_mr')} lang="mr" />
+        <MarathiPreview text={f.name} />
       </Field>
       <Field label={t('reg.phone')} hint={t('reg.phoneHint')}>
         <input required type="tel" inputMode="numeric" maxLength={16} value={f.phone} onChange={set('phone')} autoComplete="tel" />
       </Field>
       <Field label={t('reg.role')}>
-        <div className="choice-grid">
+        <div className="choice-grid three">
           {ROLES.map((r) => (
             <label key={r} className={`choice ${f.role === r ? 'on' : ''}`}>
               <input type="radio" name="role" required value={r} checked={f.role === r} onChange={set('role')} />
@@ -55,19 +56,10 @@ export default function RegisterPlayer() {
           ))}
         </div>
       </Field>
-      <Field label={t('reg.bowling')}>
-        <select value={f.bowling_style} onChange={set('bowling_style')}>
-          {BOWLING_STYLES.map((b) => (
-            <option key={b} value={b}>
-              {t(`bowl.${b}`)}
-            </option>
-          ))}
-        </select>
-      </Field>
       <Field label={`${t('reg.area')} (${t('common.optional')})`}>
         <input maxLength={80} value={f.area} onChange={set('area')} />
       </Field>
-      <PhotoPicker label={t('reg.photo')} hint={t('reg.photoHint')} file={photo} onChange={setPhoto} />
+      <PhotoPicker label={`${t('reg.photo')} (${t('reg.photoRequired')})`} hint={t('reg.photoHint')} file={photo} onChange={setPhoto} required />
     </RegisterShell>
   );
 }

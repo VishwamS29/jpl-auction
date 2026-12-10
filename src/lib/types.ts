@@ -6,19 +6,12 @@ export type Settings = {
   league_name_mr: string;
   currency_label: string;
   team_purse: number;
+  base_price: number;
   min_squad: number;
   max_squad: number;
   player_registration_open: boolean;
   team_registration_open: boolean;
   increments: Increment[];
-};
-
-export type Category = {
-  code: string;
-  name: string;
-  name_mr: string;
-  base_price: number;
-  sort_order: number;
 };
 
 export type Status = 'pending' | 'approved' | 'rejected';
@@ -36,8 +29,8 @@ export type Team = {
   phone?: string; // admin only
 };
 
-export type Role = 'batter' | 'bowler' | 'all_rounder' | 'wicket_keeper';
-export const ROLES: Role[] = ['batter', 'bowler', 'all_rounder', 'wicket_keeper'];
+export type Role = 'batter' | 'bowler' | 'all_rounder';
+export const ROLES: Role[] = ['batter', 'bowler', 'all_rounder'];
 export const BOWLING_STYLES = ['none', 'right_fast', 'right_spin', 'left_fast', 'left_spin'] as const;
 
 export type Player = {
@@ -49,7 +42,6 @@ export type Player = {
   bowling_style: (typeof BOWLING_STYLES)[number] | null;
   area: string | null;
   photo_url: string | null;
-  category_code: string | null;
   status: Status;
   auction_status: 'available' | 'sold' | 'unsold';
   team_id: string | null;
@@ -89,7 +81,6 @@ export type LogEntry = {
 
 export type League = {
   settings: Settings;
-  categories: Category[];
   teams: Team[];
   players: Player[];
   state: AuctionState;

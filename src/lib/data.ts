@@ -1,26 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './supabase';
-import type { AuctionState, Bid, Category, League, LogEntry, Player, Settings, Team } from './types';
+import type { AuctionState, Bid, League, LogEntry, Player, Settings, Team } from './types';
 
 const PLAYER_COLUMNS =
-  'id,name,name_mr,role,batting_style,bowling_style,area,photo_url,category_code,status,auction_status,team_id,sold_price,lot_no,created_at';
+  'id,name,name_mr,role,batting_style,bowling_style,area,photo_url,status,auction_status,team_id,sold_price,lot_no,created_at';
 const TEAM_COLUMNS = 'id,name,name_mr,owner_name,logo_url,color,status,purse,created_at';
 
 export async function fetchLeague(): Promise<League> {
-  const [settings, categories, teams, players, state, bids, log] = await Promise.all([
+  const [settings, teams, players, state, bids, log] = await Promise.all([
     supabase.from('settings').select('*').eq('id', 1).single(),
-    supabase.from('categories').select('*').order('sort_order'),
     supabase.from('teams').select(TEAM_COLUMNS).order('name'),
     supabase.from('players').select(PLAYER_COLUMNS).order('lot_no', { nullsFirst: false }),
     supabase.from('auction_state').select('*').eq('id', 1).single(),
     supabase.from('bids').select('*').order('id', { ascending: false }).limit(200),
     supabase.from('auction_log').select('*').order('id', { ascending: false }).limit(200),
   ]);
-  const failed = [settings, categories, teams, players, state, bids, log].find((r) => r.error);
+  const failed = [settings, teams, players, state, bids, log].find((r) => r.error);
   if (failed?.error) throw new Error(failed.error.message);
   return {
     settings: settings.data as Settings,
-    categories: (categories.data ?? []) as Category[],
     teams: (teams.data ?? []) as Team[],
     players: (players.data ?? []) as Player[],
     state: state.data as AuctionState,
@@ -29,7 +27,7 @@ export async function fetchLeague(): Promise<League> {
   };
 }
 
-const TABLES = ['settings', 'categories', 'teams', 'players', 'auction_state', 'bids', 'auction_log'];
+const TABLES = ['settings', 'teams', 'players', 'auction_state', 'bids', 'auction_log'];
 
 /** Loads the whole league and keeps it live. Any change in the database
  *  triggers a refetch (the data is small: <100 players, <8 teams). A slow

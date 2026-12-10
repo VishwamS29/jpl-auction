@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { money } from '../components';
 import { useT } from '../lib/i18n';
 import { rpc } from '../lib/supabase';
-import type { Category, Increment, League } from '../lib/types';
+import { toMarathi } from '../lib/translit';
+import type { Increment, League } from '../lib/types';
 import type { AdminProps } from './Admin';
 
 export default function AdminSettings({
@@ -25,13 +26,15 @@ export default function AdminSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s]);
 
-  const num = (k: 'team_purse' | 'min_squad' | 'max_squad') => (e: { target: { value: string } }) =>
+  const num = (k: 'team_purse' | 'base_price' | 'min_squad' | 'max_squad') => (e: { target: { value: string } }) =>
     setF({ ...f, [k]: Number(e.target.value) });
   const setInc = (i: number, patch: Partial<Increment>) =>
     setF({ ...f, increments: f.increments.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
 
   async function save() {
-    const ok = await run(() => rpc('admin_update_settings', { p_pin: pin, p: f }));
+    // The Marathi league name follows the English one automatically.
+    const league_name_mr = f.league_name !== s.league_name ? (await toMarathi(f.league_name)) || f.league_name_mr : f.league_name_mr;
+    const ok = await run(() => rpc('admin_update_settings', { p_pin: pin, p: { ...f, league_name_mr } }));
     if (ok) {
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2000);
@@ -46,10 +49,6 @@ export default function AdminSettings({
           <span className="label">{t('adm.leagueName')}</span>
           <input value={f.league_name} onChange={(e) => setF({ ...f, league_name: e.target.value })} />
         </label>
-        <label className="field">
-          <span className="label">{t('adm.leagueNameMr')}</span>
-          <input value={f.league_name_mr} onChange={(e) => setF({ ...f, league_name_mr: e.target.value })} />
-        </label>
         <div className="row wrap">
           <label className="field">
             <span className="label">{t('adm.currency')}</span>
@@ -58,6 +57,10 @@ export default function AdminSettings({
           <label className="field">
             <span className="label">{t('adm.teamPurse')}</span>
             <input type="number" min={1} value={f.team_purse} onChange={num('team_purse')} />
+          </label>
+          <label className="field">
+            <span className="label">{t('auc.basePrice')}</span>
+            <input type="number" min={1} value={f.base_price} onChange={num('base_price')} />
           </label>
         </div>
         <div className="row wrap">
@@ -70,6 +73,13 @@ export default function AdminSettings({
             <input type="number" min={f.min_squad} value={f.max_squad} onChange={num('max_squad')} />
           </label>
         </div>
+        <p className="hint">
+          {t('adm.maxBidRule', {
+            max: money(league, f.team_purse - f.base_price * Math.max(f.min_squad - 1, 0)),
+            n: Math.max(f.min_squad - 1, 0),
+            base: money(league, f.base_price),
+          })}
+        </p>
         <label className="check">
           <input
             type="checkbox"
@@ -135,7 +145,6 @@ export default function AdminSettings({
       </section>
 
       <div className="stack">
-        <Categories league={league} pin={pin} run={run} />
 
         <section className="card form">
           <h3>{t('adm.changePin')}</h3>
@@ -175,112 +184,5 @@ export default function AdminSettings({
         </section>
       </div>
     </div>
-  );
-}
-
-function Categories({ league, pin, run }: AdminProps & { league: League }) {
-  const { t } = useT();
-  const [rows, setRows] = useState<Category[]>(league.categories);
-  const [adding, setAdding] = useState<Category>({ code: '', name: '', name_mr: '', base_price: 1000, sort_order: league.categories.length + 1 });
-  useEffect(() => setRows(league.categories), [league.categories]);
-
-  const save = (c: Category) =>
-    run(() =>
-      rpc('admin_save_category', {
-        p_pin: pin,
-        p_code: c.code,
-        p_name: c.name,
-        p_name_mr: c.name_mr,
-        p_base_price: c.base_price,
-        p_sort_order: c.sort_order,
-      }),
-    );
-  const set = (i: number, patch: Partial<Category>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-
-  return (
-    <section className="card">
-      <h3>{t('adm.categories')}</h3>
-      <table className="cat-table">
-        <thead>
-          <tr>
-            <th>{t('adm.code')}</th>
-            <th>{t('adm.catName')}</th>
-            <th>{t('adm.catNameMr')}</th>
-            <th>{t('auc.basePrice')}</th>
-            <th>{t('adm.order')}</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((c, i) => {
-            const changed = JSON.stringify(c) !== JSON.stringify(league.categories[i]);
-            return (
-              <tr key={c.code}>
-                <td>
-                  <b>{c.code}</b>
-                </td>
-                <td>
-                  <input value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
-                </td>
-                <td>
-                  <input value={c.name_mr} onChange={(e) => set(i, { name_mr: e.target.value })} />
-                </td>
-                <td>
-                  <input type="number" min={1} value={c.base_price} onChange={(e) => set(i, { base_price: Number(e.target.value) })} />
-                </td>
-                <td>
-                  <input type="number" value={c.sort_order} onChange={(e) => set(i, { sort_order: Number(e.target.value) })} />
-                </td>
-                <td className="row">
-                  {changed && (
-                    <button className="btn primary small" onClick={() => save(c)}>
-                      {t('common.save')}
-                    </button>
-                  )}
-                  <button
-                    className="btn ghost small"
-                    title={t('adm.delete')}
-                    onClick={() => run(() => rpc('admin_delete_category', { p_pin: pin, p_code: c.code }), `${t('adm.delete')} ${c.code}?`)}
-                  >
-                    ✕
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-          <tr>
-            <td>
-              <input value={adding.code} maxLength={10} placeholder="D" onChange={(e) => setAdding({ ...adding, code: e.target.value.toUpperCase() })} />
-            </td>
-            <td>
-              <input value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} />
-            </td>
-            <td>
-              <input value={adding.name_mr} onChange={(e) => setAdding({ ...adding, name_mr: e.target.value })} />
-            </td>
-            <td>
-              <input type="number" min={1} value={adding.base_price} onChange={(e) => setAdding({ ...adding, base_price: Number(e.target.value) })} />
-            </td>
-            <td>
-              <input type="number" value={adding.sort_order} onChange={(e) => setAdding({ ...adding, sort_order: Number(e.target.value) })} />
-            </td>
-            <td>
-              <button
-                className="btn small"
-                disabled={!adding.code || !adding.name}
-                onClick={async () => {
-                  if (await save(adding)) setAdding({ code: '', name: '', name_mr: '', base_price: 1000, sort_order: rows.length + 2 });
-                }}
-              >
-                + {t('adm.addCategory')}
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p className="muted small-gap">
-        {t('auc.basePrice')}: {league.categories.map((c) => `${c.code} ${money(league, c.base_price)}`).join(' · ')}
-      </p>
-    </section>
   );
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useT } from './lib/i18n';
+import { href } from './lib/nav';
 import type { League, Player, Team } from './lib/types';
 
 export function money(league: League | null, n: number | null | undefined): string {
@@ -23,8 +24,8 @@ export function Header({ league, right, sub }: { league: League | null; right?: 
   const title = league ? (lang === 'mr' && league.settings.league_name_mr) || league.settings.league_name : '';
   return (
     <header className="topbar">
-      <a href="#/" className="brand">
-        <span className="ball" aria-hidden>●</span>
+      <a href={href('/')} className="brand">
+        <BallIcon />
         <span>{title}</span>
         {sub && <span className="brand-sub">{sub}</span>}
       </a>
@@ -36,18 +37,44 @@ export function Header({ league, right, sub }: { league: League | null; right?: 
   );
 }
 
-export function Avatar({ player, size = 48 }: { player: Pick<Player, 'name' | 'photo_url'>; size?: number }) {
-  const initials = player.name
+const initials = (name: string) =>
+  name
     .split(/\s+/)
+    .filter(Boolean)
     .map((w) => w[0])
     .slice(0, 2)
     .join('')
     .toUpperCase();
+
+/** Tennis ball (optic yellow felt with the white seam). */
+export function BallIcon({ size = 26 }: { size?: number }) {
+  return (
+    <svg className="ball" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <defs>
+        <radialGradient id="tbFelt" cx="0.38" cy="0.32" r="0.75">
+          <stop offset="0" stopColor="#f4ff8a" />
+          <stop offset="0.55" stopColor="#d4ef28" />
+          <stop offset="1" stopColor="#9fbf12" />
+        </radialGradient>
+        <clipPath id="tbClip">
+          <circle cx="16" cy="16" r="14" />
+        </clipPath>
+      </defs>
+      <circle cx="16" cy="16" r="14" fill="url(#tbFelt)" />
+      <g clipPath="url(#tbClip)" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round">
+        <path d="M3.5 7.5c6 3 6.5 14 0 17.5" />
+        <path d="M28.5 7c-6 3.5-6.5 14.5 0 18" />
+      </g>
+    </svg>
+  );
+}
+
+export function Avatar({ player, size = 48 }: { player: Pick<Player, 'name' | 'photo_url'>; size?: number }) {
   return player.photo_url ? (
     <img className="avatar" src={player.photo_url} alt="" style={{ width: size, height: size }} loading="lazy" />
   ) : (
     <span className="avatar initials" style={{ width: size, height: size, fontSize: size * 0.38 }}>
-      {initials}
+      {initials(player.name)}
     </span>
   );
 }
@@ -59,7 +86,9 @@ export function TeamBadge({ team, size = 28 }: { team: Team; size?: number }) {
       {team.logo_url ? (
         <img src={team.logo_url} alt="" style={{ width: size, height: size }} />
       ) : (
-        <span className="dot" style={{ background: team.color, width: size * 0.5, height: size * 0.5 }} />
+        <span className="crest" style={{ background: team.color, width: size, height: size, fontSize: size * 0.4 }}>
+          {initials(team.name)}
+        </span>
       )}
       <span>{nm(team)}</span>
     </span>

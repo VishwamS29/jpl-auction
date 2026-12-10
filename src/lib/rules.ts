@@ -3,8 +3,8 @@
 // stale screen can never place an invalid bid.
 import type { League, Team } from './types';
 
-export function nextBid(league: League, current: number | null, base: number): number {
-  if (current == null) return base;
+export function nextBid(league: League, current: number | null): number {
+  if (current == null) return league.settings.base_price;
   for (const inc of league.settings.increments) {
     if (inc.below == null || current < inc.below) return current + inc.step;
   }
@@ -20,9 +20,10 @@ export function teamBudget(league: League, team: Team): Budget {
   const spent = bought.reduce((sum, p) => sum + (p.sold_price ?? 0), 0);
   const squad = bought.length;
   const left = purse - spent;
-  const minBase = league.categories.length ? Math.min(...league.categories.map((c) => c.base_price)) : 0;
+  // Keep enough to buy every player still needed to reach the minimum squad
+  // at the base price: max bid = purse left − base price × (min squad − squad − 1).
   const need = Math.max(league.settings.min_squad - (squad + 1), 0);
-  const maxBid = squad >= league.settings.max_squad ? 0 : Math.max(left - need * minBase, 0);
+  const maxBid = squad >= league.settings.max_squad ? 0 : Math.max(left - need * league.settings.base_price, 0);
   return { purse, spent, left, squad, maxBid };
 }
 
@@ -35,8 +36,4 @@ export function blockReason(league: League, team: Team, amount: number): BlockRe
   if (amount > b.left) return 'OVER_PURSE';
   if (amount > b.maxBid) return 'RESERVE';
   return null;
-}
-
-export function basePrice(league: League, categoryCode: string | null): number {
-  return league.categories.find((c) => c.code === categoryCode)?.base_price ?? 0;
 }

@@ -1,3 +1,4 @@
+import { toMarathi } from '../lib/translit';
 import { useCallback, useEffect, useState } from 'react';
 import { Avatar, PlayerMeta, money } from '../components';
 import { useT } from '../lib/i18n';
@@ -113,7 +114,7 @@ function StatusButtons({ status, onSet, canApprove = true }: { status: Status; o
 }
 
 function PlayerRow({ player: p, league, pin, act }: RowProps & { player: Player }) {
-  const { t, nm } = useT();
+  const { t } = useT();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ name: p.name, name_mr: p.name_mr, role: p.role, area: p.area ?? '' });
   const update = (fields: Record<string, unknown>) => act(() => rpc('admin_update_player', { p_pin: pin, p_id: p.id, p: fields }));
@@ -127,7 +128,7 @@ function PlayerRow({ player: p, league, pin, act }: RowProps & { player: Player 
         {editing ? (
           <div className="edit-grid">
             <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <input value={draft.name_mr} onChange={(e) => setDraft({ ...draft, name_mr: e.target.value })} />
+            <input value={draft.name_mr} lang="mr" placeholder={t('adm.nameMrAuto')} onChange={(e) => setDraft({ ...draft, name_mr: e.target.value })} />
             <select value={draft.role} onChange={(e) => setDraft({ ...draft, role: e.target.value as Player['role'] })}>
               {ROLES.map((r) => (
                 <option key={r} value={r}>
@@ -137,7 +138,14 @@ function PlayerRow({ player: p, league, pin, act }: RowProps & { player: Player 
             </select>
             <input value={draft.area} placeholder={t('reg.area')} onChange={(e) => setDraft({ ...draft, area: e.target.value })} />
             <div className="row">
-              <button className="btn primary small" onClick={() => update(draft).then(() => setEditing(false))}>
+              <button
+                className="btn primary small"
+                onClick={async () => {
+                  const name_mr = draft.name !== p.name && draft.name_mr === p.name_mr ? (await toMarathi(draft.name)) || draft.name_mr : draft.name_mr;
+                  await update({ ...draft, name_mr });
+                  setEditing(false);
+                }}
+              >
                 {t('common.save')}
               </button>
               <button className="btn ghost small" onClick={() => setEditing(false)}>
@@ -168,19 +176,7 @@ function PlayerRow({ player: p, league, pin, act }: RowProps & { player: Player 
         )}
       </div>
       <div className="reg-actions">
-        <select
-          value={p.category_code ?? ''}
-          onChange={(e) => update({ category_code: e.target.value })}
-          aria-label={t('auc.category')}
-        >
-          <option value="">{t('auc.category')}…</option>
-          {league.categories.map((c) => (
-            <option key={c.code} value={c.code}>
-              {nm(c)} · {money(league, c.base_price)}
-            </option>
-          ))}
-        </select>
-        <StatusButtons status={p.status} canApprove={!!p.category_code} onSet={(s) => update({ status: s })} />
+        <StatusButtons status={p.status} onSet={(s) => update({ status: s })} />
       </div>
     </li>
   );

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Avatar, PlayerMeta, TeamBadge, money } from './components';
 import { useT } from './lib/i18n';
-import { basePrice, teamBudget } from './lib/rules';
+import { teamBudget } from './lib/rules';
 import type { League, Player, Team } from './lib/types';
 
 export function teamById(league: League, id: string | null) {
@@ -18,7 +18,6 @@ export function Stage({ league, big = false }: { league: League; big?: boolean }
   const st = league.state;
   const player = playerById(league, st.current_player_id);
   const leader = teamById(league, st.leading_team_id);
-  const category = league.categories.find((c) => c.code === player?.category_code);
 
   if (!player) {
     const last = league.log.find((l) => l.event !== 'sale_reverted');
@@ -48,12 +47,11 @@ export function Stage({ league, big = false }: { league: League; big?: boolean }
   }
 
   return (
-    <section className={`stage ${big ? 'big' : ''}`} style={{ ['--lead' as string]: leader?.color ?? '#475569' }}>
+    <section className={`stage ${big ? 'big' : ''}`} style={leader ? { ['--lead' as string]: leader.color } : undefined}>
       <div className="stage-player">
         <Avatar player={player} size={big ? 168 : 112} />
         <div>
           <div className="row center-y wrap">
-            {category && <span className="tag">{nm(category)}</span>}
             {player.lot_no && (
               <span className="tag muted">
                 {t('auc.lot')} {player.lot_no}
@@ -70,7 +68,7 @@ export function Stage({ league, big = false }: { league: League; big?: boolean }
           <PlayerMeta player={player} />
           {player.area && <div className="muted">{player.area}</div>}
           <div className="muted small-gap">
-            {t('auc.basePrice')}: {money(league, basePrice(league, player.category_code))}
+            {t('auc.basePrice')}: {money(league, league.settings.base_price)}
           </div>
         </div>
       </div>
@@ -124,6 +122,13 @@ export function TeamsBoard({ league }: { league: League }) {
                   <b>{money(league, b.maxBid)}</b>
                 </span>
               </span>
+              <Meter
+                label={t('auc.squad')}
+                value={b.squad}
+                max={league.settings.max_squad}
+                mark={league.settings.min_squad}
+                markLabel={t('auc.minSquadMark', { n: league.settings.min_squad })}
+              />
             </button>
             {open === team.id && (
               <ul className="squad">
@@ -152,7 +157,6 @@ export function PlayerList({ league, players, showTeam }: { league: League; play
     <ul className="player-list">
       {players.map((p) => {
         const team = teamById(league, p.team_id);
-        const cat = league.categories.find((c) => c.code === p.category_code);
         return (
           <li key={p.id}>
             <Avatar player={p} size={36} />
@@ -160,7 +164,6 @@ export function PlayerList({ league, players, showTeam }: { league: League; play
               <div>{nm(p)}</div>
               <small className="muted">
                 {t(`role.${p.role}`)}
-                {cat ? ` · ${nm(cat)}` : ''}
               </small>
             </div>
             {showTeam && team ? (
@@ -200,5 +203,16 @@ export function BidHistory({ league }: { league: League }) {
         })}
       </ol>
     </div>
+  );
+}
+
+/** Thin progress bar, with an optional marker (e.g. the minimum squad). */
+function Meter({ label, value, max, mark, markLabel }: { label: string; value: number; max: number; mark?: number; markLabel?: string }) {
+  const pct = (n: number) => `${Math.min(100, Math.max(0, (n / Math.max(max, 1)) * 100))}%`;
+  return (
+    <span className="meter" role="meter" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
+      <span className="meter-fill" style={{ width: pct(value) }} />
+      {mark != null && <span className="meter-mark" style={{ left: pct(mark) }} title={markLabel} />}
+    </span>
   );
 }

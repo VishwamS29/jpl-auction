@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Avatar, TeamBadge, money } from '../components';
 import { BidHistory, Stage, playerById, teamById } from '../auction';
 import { useT } from '../lib/i18n';
-import { basePrice, blockReason, nextBid, teamBudget } from '../lib/rules';
+import { blockReason, nextBid, teamBudget } from '../lib/rules';
 import { rpc } from '../lib/supabase';
+import { fullUrl } from '../lib/nav';
 import type { League } from '../lib/types';
 import type { AdminProps } from './Admin';
 
@@ -19,13 +20,9 @@ export default function AdminAuction({ league, pin, run }: AdminProps & { league
   const approved = league.players.filter((p) => p.status === 'approved');
   const queue = approved
     .filter((p) => p.auction_status === 'available' && p.id !== st.current_player_id)
-    .sort((a, b) => {
-      const ca = league.categories.find((c) => c.code === a.category_code)?.sort_order ?? 0;
-      const cb = league.categories.find((c) => c.code === b.category_code)?.sort_order ?? 0;
-      return ca - cb || (a.lot_no ?? 1e9) - (b.lot_no ?? 1e9);
-    });
+    .sort((a, b) => (a.lot_no ?? 1e9) - (b.lot_no ?? 1e9));
   const unsoldCount = approved.filter((p) => p.auction_status === 'unsold').length;
-  const step = player ? nextBid(league, st.current_bid, basePrice(league, player.category_code)) : 0;
+  const step = player ? nextBid(league, st.current_bid) : 0;
   const jumpAmount = Number(jump) || 0;
 
   useEffect(() => setJump(''), [st.current_player_id]);
@@ -161,7 +158,7 @@ export default function AdminAuction({ league, pin, run }: AdminProps & { league
                   <option value="">{t('adm.pick')}</option>
                   {queue.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.category_code} · {p.lot_no ?? ''} · {nm(p)}
+                      {p.lot_no ?? ''} · {nm(p)}
                     </option>
                   ))}
                 </select>
@@ -218,12 +215,11 @@ export default function AdminAuction({ league, pin, run }: AdminProps & { league
 
 function ShareLinks() {
   const { t } = useT();
-  const base = window.location.href.split('#')[0];
   const links: [string, string][] = [
-    [t('adm.linkLive'), base + '#/live'],
-    [t('adm.linkPlayer'), base + '#/register/player'],
-    [t('adm.linkTeam'), base + '#/register/team'],
-    [t('adm.linkAdmin'), base + '#/admin'],
+    [t('adm.linkLive'), fullUrl('/live')],
+    [t('adm.linkPlayer'), fullUrl('/register/player')],
+    [t('adm.linkTeam'), fullUrl('/register/team')],
+    [t('adm.linkAdmin'), fullUrl('/admin')],
   ];
   const [copied, setCopied] = useState('');
   return (

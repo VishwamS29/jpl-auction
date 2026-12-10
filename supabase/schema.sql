@@ -1,11 +1,16 @@
 -- =====================================================================
 -- JPL Auction — database schema, rules and admin functions
--- Run this whole file once in Supabase: Dashboard → SQL Editor → New query.
--- Then run supabase/supabase-extras.sql (photo storage + live updates).
+--
+-- New project: run this whole file in Supabase (SQL Editor → New query),
+-- then run supabase/supabase-extras.sql (photo storage + live updates).
+--
+-- Upgrading an existing project: run the files in supabase/migrations/
+-- that you have not run yet, then run this file again. It is safe to
+-- re-run: it never deletes data, settings or the admin PIN.
 --
 -- Security model
---   * Anyone (the "anon" key used by the website) can READ approved teams,
---     approved players, settings, categories and the live auction state.
+--   * Anyone (the "anon"/publishable key used by the website) can READ
+--     approved teams, approved players, settings and the live auction state.
 --   * Nobody can write to tables directly. All writes go through the
 --     functions below. Registration functions are public; every admin
 --     function needs the admin PIN, which is stored only as a bcrypt hash.
@@ -24,37 +29,27 @@ create schema if not exists private;   -- helpers, not exposed to the website
 -- Tables
 -- ---------------------------------------------------------------------
 
-create table public.settings (
+create table if not exists public.settings (
   id int primary key default 1 check (id = 1),
   league_name text not null default 'JPL',
   league_name_mr text not null default 'जेपीएल',
   currency_label text not null default 'pts',
   team_purse int not null default 100000 check (team_purse > 0),
-  min_squad int not null default 8 check (min_squad >= 1),
+  base_price int not null default 1000 check (base_price > 0),
+  min_squad int not null default 10 check (min_squad >= 1),
   max_squad int not null default 12,
-  player_registration_open boolean not null default true,
-  team_registration_open boolean not null default true,
+  -- Registration stays closed until the admin opens it (Settings).
+  player_registration_open boolean not null default false,
+  team_registration_open boolean not null default false,
   -- Bid steps: while the current bid is below "below", each bid adds "step".
   -- The last entry must have "below": null (applies to every higher bid).
   increments jsonb not null default
     '[{"below":5000,"step":500},{"below":20000,"step":1000},{"below":null,"step":2000}]',
   check (max_squad >= min_squad)
 );
-insert into public.settings default values;
+insert into public.settings (id) values (1) on conflict (id) do nothing;
 
-create table public.categories (
-  code text primary key check (length(code) between 1 and 10),
-  name text not null,
-  name_mr text not null default '',
-  base_price int not null check (base_price > 0),
-  sort_order int not null default 0
-);
-insert into public.categories (code, name, name_mr, base_price, sort_order) values
-  ('A', 'Category A', 'श्रेणी अ', 5000, 1),
-  ('B', 'Category B', 'श्रेणी ब', 3000, 2),
-  ('C', 'Category C', 'श्रेणी क', 1000, 3);
-
-create table public.teams (
+create table if not exists public.teams (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   name_mr text not null default '',
@@ -66,21 +61,20 @@ create table public.teams (
   created_at timestamptz not null default now()
 );
 
-create table public.team_contacts (
+create table if not exists public.team_contacts (
   team_id uuid primary key references public.teams (id) on delete cascade,
   phone text not null unique
 );
 
-create table public.players (
+create table if not exists public.players (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   name_mr text not null default '',
-  role text not null check (role in ('batter', 'bowler', 'all_rounder', 'wicket_keeper')),
+  role text not null constraint players_role_check check (role in ('batter', 'bowler', 'all_rounder')),
   batting_style text check (batting_style in ('right', 'left')),
   bowling_style text check (bowling_style in ('none', 'right_fast', 'right_spin', 'left_fast', 'left_spin')),
   area text,
   photo_url text,
-  category_code text references public.categories (code) on update cascade,
   status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
   auction_status text not null default 'available' check (auction_status in ('available', 'sold', 'unsold')),
   team_id uuid references public.teams (id),
@@ -90,12 +84,12 @@ create table public.players (
   check ((auction_status = 'sold') = (team_id is not null and sold_price is not null))
 );
 
-create table public.player_contacts (
+create table if not exists public.player_contacts (
   player_id uuid primary key references public.players (id) on delete cascade,
   phone text not null unique
 );
 
-create table public.auction_state (
+create table if not exists public.auction_state (
   id int primary key default 1 check (id = 1),
   phase text not null default 'idle' check (phase in ('idle', 'bidding', 'paused')),
   round int not null default 1,
@@ -104,9 +98,9 @@ create table public.auction_state (
   leading_team_id uuid references public.teams (id),
   updated_at timestamptz not null default now()
 );
-insert into public.auction_state default values;
+insert into public.auction_state (id) values (1) on conflict (id) do nothing;
 
-create table public.bids (
+create table if not exists public.bids (
   id bigint generated always as identity primary key,
   player_id uuid not null references public.players (id) on delete cascade,
   team_id uuid not null references public.teams (id) on delete cascade,
@@ -114,9 +108,9 @@ create table public.bids (
   round int not null,
   created_at timestamptz not null default now()
 );
-create index on public.bids (player_id, round, id);
+create index if not exists bids_player_round_idx on public.bids (player_id, round, id);
 
-create table public.auction_log (
+create table if not exists public.auction_log (
   id bigint generated always as identity primary key,
   event text not null check (event in ('sold', 'unsold', 'sale_reverted')),
   player_id uuid references public.players (id) on delete cascade,
@@ -125,19 +119,19 @@ create table public.auction_log (
   created_at timestamptz not null default now()
 );
 
-create table public.admin_secret (
+create table if not exists public.admin_secret (
   id int primary key default 1 check (id = 1),
   pin_hash text not null
 );
-insert into public.admin_secret (pin_hash)
-values (extensions.crypt('change-me', extensions.gen_salt('bf')));
+insert into public.admin_secret (id, pin_hash)
+values (1, extensions.crypt('change-me', extensions.gen_salt('bf')))
+on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------
 -- Row level security: read-only public access, no direct writes
 -- ---------------------------------------------------------------------
 
 alter table public.settings        enable row level security;
-alter table public.categories      enable row level security;
 alter table public.teams           enable row level security;
 alter table public.team_contacts   enable row level security;
 alter table public.players         enable row level security;
@@ -147,8 +141,13 @@ alter table public.bids            enable row level security;
 alter table public.auction_log     enable row level security;
 alter table public.admin_secret    enable row level security;
 
+drop policy if exists "public read" on public.settings;
+drop policy if exists "public read" on public.auction_state;
+drop policy if exists "public read" on public.bids;
+drop policy if exists "public read" on public.auction_log;
+drop policy if exists "approved only" on public.teams;
+drop policy if exists "approved only" on public.players;
 create policy "public read" on public.settings      for select using (true);
-create policy "public read" on public.categories    for select using (true);
 create policy "public read" on public.auction_state for select using (true);
 create policy "public read" on public.bids          for select using (true);
 create policy "public read" on public.auction_log   for select using (true);
@@ -158,11 +157,11 @@ create policy "approved only" on public.players for select using (status = 'appr
 
 revoke all on public.team_contacts, public.player_contacts, public.admin_secret from anon, authenticated;
 revoke insert, update, delete, truncate on
-  public.settings, public.categories, public.teams, public.players,
+  public.settings, public.teams, public.players,
   public.auction_state, public.bids, public.auction_log
   from anon, authenticated;
 grant select on
-  public.settings, public.categories, public.teams, public.players,
+  public.settings, public.teams, public.players,
   public.auction_state, public.bids, public.auction_log
   to anon, authenticated;
 
@@ -181,22 +180,22 @@ begin
 end $$;
 
 -- Next bid amount: the base price for the first bid, otherwise current + step.
-create or replace function private.next_bid(p_current int, p_base int) returns int
+create or replace function private.next_bid(p_current int) returns int
 language plpgsql stable set search_path = public as $$
 declare
-  inc jsonb;
+  s public.settings;
   i int;
 begin
+  select * into s from public.settings where id = 1;
   if p_current is null then
-    return p_base;
+    return s.base_price;
   end if;
-  select increments into inc from public.settings where id = 1;
-  for i in 0 .. jsonb_array_length(inc) - 1 loop
-    if (inc -> i ->> 'below') is null or p_current < (inc -> i ->> 'below')::int then
-      return p_current + (inc -> i ->> 'step')::int;
+  for i in 0 .. jsonb_array_length(s.increments) - 1 loop
+    if (s.increments -> i ->> 'below') is null or p_current < (s.increments -> i ->> 'below')::int then
+      return p_current + (s.increments -> i ->> 'step')::int;
     end if;
   end loop;
-  return p_current + (inc -> -1 ->> 'step')::int;
+  return p_current + (s.increments -> -1 ->> 'step')::int;
 end $$;
 
 -- Purse, amount spent and squad size of a team.
@@ -214,14 +213,15 @@ $$;
 -- Why a team cannot bid p_amount, or null if it can.
 --   SQUAD_FULL  squad already has max_squad players
 --   OVER_PURSE  bid is more than the purse left
---   RESERVE     after this bid the team could not afford the cheapest base
---               price for every slot still needed to reach min_squad
+--   RESERVE     after this bid the team could not pay the base price for
+--               every slot still needed to reach min_squad. In other words
+--               the highest bid allowed is:
+--                 purse left − base price × (min_squad − squad − 1)
 create or replace function private.bid_block_reason(p_team uuid, p_amount int) returns text
 language plpgsql stable set search_path = public as $$
 declare
   b record;
   s public.settings;
-  min_base int;
   need int;
 begin
   select * into s from public.settings where id = 1;
@@ -235,9 +235,8 @@ begin
   if p_amount > b.purse - b.spent then
     return 'OVER_PURSE';
   end if;
-  select coalesce(min(base_price), 0) into min_base from public.categories;
   need := greatest(s.min_squad - (b.squad + 1), 0);
-  if b.purse - b.spent - p_amount < need * min_base then
+  if b.purse - b.spent - p_amount < need * s.base_price then
     return 'RESERVE';
   end if;
   return null;
@@ -274,6 +273,7 @@ end $$;
 
 -- ---------------------------------------------------------------------
 -- Public registration (no PIN)
+-- name_mr is filled in by the website (automatic Marathi transliteration).
 -- ---------------------------------------------------------------------
 
 create or replace function public.register_player(p jsonb) returns uuid
@@ -288,6 +288,12 @@ begin
   end if;
   if v_name is null then
     raise exception 'NAME_REQUIRED';
+  end if;
+  if private.clean_url(p ->> 'photo_url') is null then
+    raise exception 'PHOTO_REQUIRED';
+  end if;
+  if not coalesce((p ->> 'agreed')::boolean, false) then
+    raise exception 'TERMS_REQUIRED';
   end if;
   v_phone := private.clean_phone(p ->> 'phone');
   if exists (select 1 from public.player_contacts where phone = v_phone) then
@@ -315,6 +321,7 @@ declare
   v_phone text;
   v_name text := private.clean_text(p ->> 'name', 60);
   v_owner text := private.clean_text(p ->> 'owner_name', 80);
+  v_color text;
 begin
   if not (select team_registration_open from public.settings where id = 1) then
     raise exception 'REGISTRATION_CLOSED';
@@ -322,17 +329,27 @@ begin
   if v_name is null or v_owner is null then
     raise exception 'NAME_REQUIRED';
   end if;
+  if not coalesce((p ->> 'agreed')::boolean, false) then
+    raise exception 'TERMS_REQUIRED';
+  end if;
   v_phone := private.clean_phone(p ->> 'phone');
   if exists (select 1 from public.team_contacts where phone = v_phone) then
     raise exception 'DUPLICATE_PHONE';
   end if;
+  -- Each team gets its own colour automatically: the first one from this
+  -- palette that no other team has yet (the admin can still change it).
+  select c into v_color
+    from unnest(array['#e11d48', '#2563eb', '#16a34a', '#ea580c', '#7c3aed',
+                      '#0891b2', '#ca8a04', '#db2777', '#4f46e5', '#65a30d']) with ordinality as x(c, n)
+   where c not in (select color from public.teams where status <> 'rejected')
+   order by n limit 1;
   insert into public.teams (name, name_mr, owner_name, logo_url, color)
   values (
     v_name,
     coalesce(private.clean_text(p ->> 'name_mr', 60), ''),
     v_owner,
     private.clean_url(p ->> 'logo_url'),
-    coalesce(nullif(p ->> 'color', ''), '#1f6feb')
+    coalesce(v_color, '#475569')
   )
   returning id into v_id;
   insert into public.team_contacts (team_id, phone) values (v_id, v_phone);
@@ -340,7 +357,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- Admin: PIN, settings, categories
+-- Admin: PIN and settings
 -- ---------------------------------------------------------------------
 
 create or replace function public.admin_login(p_pin text) returns boolean
@@ -392,35 +409,13 @@ begin
     league_name_mr           = coalesce(private.clean_text(p ->> 'league_name_mr', 60), league_name_mr),
     currency_label           = coalesce(private.clean_text(p ->> 'currency_label', 10), currency_label),
     team_purse               = coalesce((p ->> 'team_purse')::int, team_purse),
+    base_price               = coalesce((p ->> 'base_price')::int, base_price),
     min_squad                = coalesce((p ->> 'min_squad')::int, min_squad),
     max_squad                = coalesce((p ->> 'max_squad')::int, max_squad),
     player_registration_open = coalesce((p ->> 'player_registration_open')::boolean, player_registration_open),
     team_registration_open   = coalesce((p ->> 'team_registration_open')::boolean, team_registration_open),
     increments               = coalesce(inc, increments)
   where id = 1;
-end $$;
-
-create or replace function public.admin_save_category(
-  p_pin text, p_code text, p_name text, p_name_mr text, p_base_price int, p_sort_order int
-) returns void
-language plpgsql security definer set search_path = public as $$
-begin
-  perform private.check_pin(p_pin);
-  insert into public.categories (code, name, name_mr, base_price, sort_order)
-  values (upper(btrim(p_code)), btrim(p_name), coalesce(btrim(p_name_mr), ''), p_base_price, coalesce(p_sort_order, 0))
-  on conflict (code) do update set
-    name = excluded.name, name_mr = excluded.name_mr,
-    base_price = excluded.base_price, sort_order = excluded.sort_order;
-end $$;
-
-create or replace function public.admin_delete_category(p_pin text, p_code text) returns void
-language plpgsql security definer set search_path = public as $$
-begin
-  perform private.check_pin(p_pin);
-  if exists (select 1 from public.players where category_code = p_code) then
-    raise exception 'CATEGORY_IN_USE';
-  end if;
-  delete from public.categories where code = p_code;
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -448,7 +443,6 @@ language plpgsql security definer set search_path = public as $$
 declare
   cur public.players;
   new_status text;
-  new_category text;
 begin
   perform private.check_pin(p_pin);
   select * into cur from public.players where id = p_id for update;
@@ -456,10 +450,6 @@ begin
     raise exception 'PLAYER_NOT_FOUND';
   end if;
   new_status := coalesce(p ->> 'status', cur.status);
-  new_category := case when p ? 'category_code' then nullif(p ->> 'category_code', '') else cur.category_code end;
-  if new_status = 'approved' and new_category is null then
-    raise exception 'CATEGORY_REQUIRED';
-  end if;
   if new_status <> 'approved' and cur.auction_status = 'sold' then
     raise exception 'PLAYER_SOLD';
   end if;
@@ -473,7 +463,6 @@ begin
     batting_style = case when p ? 'batting_style' then nullif(p ->> 'batting_style', '') else batting_style end,
     bowling_style = case when p ? 'bowling_style' then nullif(p ->> 'bowling_style', '') else bowling_style end,
     area          = case when p ? 'area' then private.clean_text(p ->> 'area', 80) else area end,
-    category_code = new_category,
     status        = new_status,
     lot_no        = case when new_status = 'approved' and lot_no is null
                          then (select coalesce(max(lot_no), 0) + 1 from public.players)
@@ -507,15 +496,15 @@ begin
   where id = p_id;
 end $$;
 
--- Random auction order inside each category.
+-- Random auction order for all approved players.
 create or replace function public.admin_shuffle_lots(p_pin text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   perform private.check_pin(p_pin);
   with ordered as (
-    select p.id, row_number() over (order by c.sort_order, random()) as n
-    from public.players p join public.categories c on c.code = p.category_code
-    where p.status = 'approved'
+    select id, row_number() over (order by random()) as n
+    from public.players
+    where status = 'approved'
   )
   update public.players p set lot_no = o.n from ordered o where o.id = p.id;
 end $$;
@@ -525,7 +514,7 @@ end $$;
 -- ---------------------------------------------------------------------
 
 -- Put a player under the hammer. Without p_player, takes the next available
--- approved player (category order, then lot number).
+-- approved player by lot number.
 create or replace function public.admin_start_player(p_pin text, p_player uuid default null) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
@@ -538,10 +527,10 @@ begin
     raise exception 'AUCTION_BUSY';
   end if;
   if v_player is null then
-    select p.id into v_player
-      from public.players p join public.categories c on c.code = p.category_code
-     where p.status = 'approved' and p.auction_status = 'available'
-     order by c.sort_order, p.lot_no nulls last, p.created_at
+    select id into v_player
+      from public.players
+     where status = 'approved' and auction_status = 'available'
+     order by lot_no nulls last, created_at
      limit 1;
     if v_player is null then
       raise exception 'NO_PLAYERS_LEFT';
@@ -564,7 +553,6 @@ create or replace function public.admin_bid(p_pin text, p_team uuid, p_amount in
 language plpgsql security definer set search_path = public as $$
 declare
   st public.auction_state;
-  v_base int;
   v_min int;
   v_amount int;
   v_reason text;
@@ -583,10 +571,7 @@ begin
   if st.leading_team_id = p_team then
     raise exception 'ALREADY_LEADING';
   end if;
-  select c.base_price into v_base
-    from public.players p join public.categories c on c.code = p.category_code
-   where p.id = st.current_player_id;
-  v_min := private.next_bid(st.current_bid, v_base);
+  v_min := private.next_bid(st.current_bid);
   v_amount := coalesce(p_amount, v_min);
   if v_amount < v_min then
     raise exception 'BID_TOO_LOW';

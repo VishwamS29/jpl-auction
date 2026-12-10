@@ -82,23 +82,26 @@ createServer(async (req, res) => {
       return send(404, { message: 'not available in demo' });
     }
     const file = normalize(join(root, 'dist', url.pathname === '/' ? 'index.html' : url.pathname));
-    if (!file.startsWith(join(root, 'dist')) || !existsSync(file)) return send(404, 'not found', 'text/plain');
+    if (!file.startsWith(join(root, 'dist'))) return send(404, 'not found', 'text/plain');
+    // Clean URLs: unknown paths get the app, like GitHub Pages' 404.html.
+    if (!existsSync(file) || !extname(file)) return send(200, readFileSync(join(root, 'dist', 'index.html')), 'text/html');
     return send(200, readFileSync(file), types[extname(file)] || 'application/octet-stream');
   } catch (e) {
     return send(400, { message: e.message, code: e.code || 'P0001' });
   }
 }).listen(PORT, () => {
   console.log(`Demo running at http://localhost:${PORT}/  (admin PIN: change-me)`);
-  console.log(`  Live:  http://localhost:${PORT}/#/live`);
-  console.log(`  Admin: http://localhost:${PORT}/#/admin`);
+  console.log(`  Live:  http://localhost:${PORT}/live`);
+  console.log(`  Admin: http://localhost:${PORT}/admin`);
 });
 
-// Sample league: 6 teams, 40 players (approved, with categories), 4 pending.
+// Sample league: 6 teams, 64 approved players, 4 pending.
 async function seed() {
   const PIN = 'change-me';
   const call = (sql, params) => db.query(sql, params);
   await call(`select admin_update_settings($1, $2)`, [PIN, JSON.stringify({
-    league_name: 'JPL 2027', league_name_mr: 'जेपीएल 2027', team_purse: 100000, min_squad: 6, max_squad: 8,
+    league_name: 'JPL 2027', league_name_mr: 'जेपीएल 2027', team_purse: 100000, base_price: 1000, min_squad: 10, max_squad: 12,
+    player_registration_open: true, team_registration_open: true,
   })]);
   const teams = [
     ['Jai Malhar Warriors', 'जय मल्हार वॉरियर्स', '#dc2626'],
@@ -110,7 +113,7 @@ async function seed() {
   ];
   for (const [i, [name, name_mr, color]] of teams.entries()) {
     const { rows } = await call(`select register_team($1) id`, [JSON.stringify({
-      name, name_mr, color, owner_name: `Owner ${i + 1}`, phone: `90000000${10 + i}`,
+      name, name_mr, color, owner_name: `Owner ${i + 1}`, phone: `90000000${10 + i}`, agreed: true,
     })]);
     await call(`select admin_update_team($1,$2,'{"status":"approved"}')`, [PIN, rows[0].id]);
   }
@@ -118,22 +121,22 @@ async function seed() {
   const firstMr = ['रोहन', 'सचिन', 'अमोल', 'विशाल', 'सागर', 'निखिल', 'गणेश', 'प्रशांत', 'आकाश', 'ओंकार', 'तुषार', 'स्वप्नील', 'महेश', 'राहुल', 'संकेत', 'प्रतीक', 'कुणाल', 'योगेश', 'अजय', 'सूरज'];
   const last = ['Patil', 'Jadhav', 'Pawar', 'Shinde'];
   const lastMr = ['पाटील', 'जाधव', 'पवार', 'शिंदे'];
-  const roles = ['batter', 'bowler', 'all_rounder', 'wicket_keeper', 'batter', 'all_rounder', 'bowler'];
-  const bowl = ['none', 'right_fast', 'right_spin', 'none', 'left_spin', 'right_fast', 'left_fast'];
-  for (let i = 0; i < 44; i++) {
+  const roles = ['batter', 'bowler', 'all_rounder', 'batter', 'all_rounder', 'bowler'];
+  const bowl = ['none', 'right_fast', 'right_spin', 'left_spin', 'right_fast', 'left_fast'];
+  for (let i = 0; i < 68; i++) {
     const role = roles[i % roles.length];
     const { rows } = await call(`select register_player($1) id`, [JSON.stringify({
-      name: `${first[i % 20]} ${last[i % 4]}`,
-      name_mr: `${firstMr[i % 20]} ${lastMr[i % 4]}`,
+      name: `${first[i % 20]} ${last[(i + Math.floor(i / 20)) % 4]}`,
+      name_mr: `${firstMr[i % 20]} ${lastMr[(i + Math.floor(i / 20)) % 4]}`,
       role,
       batting_style: i % 5 === 0 ? 'left' : 'right',
       bowling_style: bowl[i % bowl.length],
       area: ['Karad', 'Satara', 'Wai', 'Koregaon'][i % 4],
       phone: `98${String(10000000 + i).padStart(8, '0')}`,
+      photo_url: 'https://example.test/demo.jpg', // photos are compulsory; cleared below
+      agreed: true,
     })]);
-    if (i < 40) {
-      const cat = i < 8 ? 'A' : i < 22 ? 'B' : 'C';
-      await call(`select admin_update_player($1,$2,$3)`, [PIN, rows[0].id, JSON.stringify({ status: 'approved', category_code: cat })]);
-    }
+    if (i < 64) await call(`select admin_update_player($1,$2,'{"status":"approved"}')`, [PIN, rows[0].id]);
   }
+  await call(`update public.players set photo_url = null`);
 }
